@@ -1,8 +1,10 @@
 {
-    "comments": {
-        "lineComment": "--",
-        "blockComment": [ "--[[", "--]]" ]
-    },
+    // 注释记号（行注释 "--"，块注释 "--[[ … --]]"）不在这里声明，改由
+    // src/language/languageConfiguration.ts
+    // 通过 setLanguageConfiguration 注册。原因：VS Code 1.102 起本字段的校验 schema
+    // 只接受对象形式 {"comment": "--"}，字符串会报 "Incorrect type. Expected object"
+    // （microsoft/vscode#319349，未修）；而对象形式在 1.102 之前会被运行时丢弃。
+    // 详见那个文件里 comments 上的注释。
     "brackets": [
 		["[", "]"],
 		["(", ")"],
