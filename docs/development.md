@@ -93,27 +93,44 @@ yarn watch    # 监听文件改动，自动重新打包
   归档来源是官方发布页 <https://x.cololight.com/mweb/docs/examples>。发布新模拟器包的流程：
 
   ```bash
-  # 1. 从官方页下载 zip，解压到临时目录（macOS 要保留整个 coloXtool.app）
-  #    页面的 Last-Modified 就是这里的 --date
+  # 1. 从官方页下载 zip，解压到临时目录。
+  #    macOS 要解到一个**上层目录**，让 coloXtool.app 保持完整（见下面"图标"）。
+  #    --date 决定归档名，也写进缓存目录名。上游出了新构建就用上游日期；
+  #    只是重新打包同一份构建（换图标、改打包方式）就用打包当天的日期，
+  #    并新建一个 release tag —— 已发布 asset 的 sha256 不能变，同名不能覆盖。
 
-  # 2. 打包（自动算 sha256 和体积）
+  # 2. 打包（自动补图标、算 sha256 和体积）
   node scripts/pack-emulator.mjs --product ColoPlay --platform darwin \
-    --dir /tmp/mac/coloXtool.app --exe Contents/MacOS/coloXtool \
-    --library Contents/Frameworks --date 2026-11-19
+    --dir /tmp/mac --exe coloXtool.app/Contents/MacOS/coloXtool \
+    --library coloXtool.app/Contents/Frameworks --date 2026-11-30
 
   node scripts/pack-emulator.mjs --product ColoPlay --platform win32 \
-    --dir /tmp/win/coloXtool_win32 --exe coloXtool.exe --date 2026-11-19
+    --dir /tmp/win/coloXtool_win32 --exe coloXtool.exe --date 2026-11-30
 
-  # 3. 上传到新的 Release（tag 用清单里的 release 字段）
-  gh release create emu-2026-11-19 .artifacts/*.tar.gz
+  # 3. 上传到 Release（tag 用清单里的 release 字段）
+  gh release create emu-2026-11-30 .artifacts/*.tar.gz
 
   # 4. 把 .artifacts/*.json 的内容合并进 res/emulator-manifest.json，
   #    同时改 release 字段，然后提升 package.json 版本并发布扩展
   ```
 
-  **已发布的 asset 永久不删。** 清单编译在插件里，旧版扩展会一直指向它发布时的那个 tag。
+  **运维要点：**
+
+  - **已发布的 asset 永久不删。** 清单编译在插件里，旧版扩展会一直指向它发布时的那个 tag。
+  - **同名 asset 不能重新上传不同内容。** 清单里的 sha256 是死的，覆盖 asset 会让**已经装好的旧版扩展**下载后校验失败。重新打包时新建一个 release tag、用新的 `--date`（打包当天的日期），旧 tag 和旧 asset 原样留着。`--suffix` 可用于同一 tag 内再区分，但正常流程不需要它。
+  - **macOS 的 `--dir` 是 `.app` 的父目录，不是 `.app` 本身。** 传错的话归档里只有 `Contents/...`，LaunchServices 会把解出来的目录当成普通文件夹 —— Dock 上就是一片蓝色文件夹（1.1.0–1.3.1 就是这个状态）。`pack-emulator.mjs` 现在会直接拒绝这种布局，`test/emulatorIcon.test.ts` 也会盯着清单里的 `executable`。
+  - **图标是打包时补的，不重新编译 coloXtool。** 两个平台的官方包都没有图标（详见下面"模拟器图标"），`scripts/embed-icon.mjs` 负责补上。跳过用 `--icon none`。
 
   **不要用仓库历史里的 `debugger/` 二进制**。那批是 2023/2024 的，官方此后改了三件事：不再单独发布 Nature、macOS 改成 `.app` bundle、字体编译进可执行文件。用旧包会得到与官方不一致的行为。
+
+- **模拟器图标**：官方两平台的包都不带图标，我们打包时补（`scripts/embed-icon.mjs`，素材是 `res/app-icon.ico` 和 `res/app-icon.icns`）。**不需要重新编译 coloXtool，也不需要上游配合。**
+
+  - **macOS**：官方 `Info.plist` 里没有 `CFBundleIconFile`，`Resources/` 下也没有 `.icns`，所以它本身只显示系统空白图标。补法是放 `.icns` + 写键 + **重签**。`Info.plist` 被签名封印（CodeDirectory 单独存它的哈希），改完不重签会得到 `invalid Info.plist (plist or signature have been modified)`：进程能起，但什么都不做，连 `.rom` 都不生成。重签用 ad-hoc（`codesign --force --sign -`），和官方一致。归档过一遍 tar.gz 之后签名依然有效（解压端会还原文件模式，且不解 xattr）。
+  - **Windows**：`coloXtool.exe` 的 `.rsrc` 里只有 `RT_MANIFEST`，一个图标都没有。窗口图标是 SDL2 2.28.3 的 `SDL_RegisterApp` 运行时取的（`ExtractIconEx(exePath, 0, ...)` —— "exe 里的第一个图标组"），所以补一个 `RT_GROUP_ICON` #1 就够了。exe 没有证书目录、PE checksum 是 0，改完不用重签也不用重算校验和。
+  - **工具选型**：用 `resedit`（纯 JS，MIT，devDependency）而不是 `rcedit`。后者是 Windows 原生 exe，在 macOS/Linux 上要装 Wine，而打包模拟器只在这两个平台上手工做。
+  - **改完必须验证**：`injectWindowsIcon` 会重新解析产物，断言除 `.rsrc` 外每个段的字节与入口点都没变，然后才允许落盘。这不是形式主义 —— resedit 在 `.rsrc` 变大时会把 `.reloc` 整体后移并重写 DataDirectory 和 `SizeOfImage`，这些行为在 mac 上验证过，但不是库的承诺。
+  - **Windows 的图标只能靠真机确认**。结构校验在 mac 上能做，但"双击起得来"只能在 Windows 上看。控制台窗口（subsystem 3）的图标归 conhost/Windows Terminal，不受 exe 资源影响；被改的是 SDL 自己那个游戏窗口和任务栏项。
+
 - **模拟器的选择**：只有两条路。`clx-language.debugger` 为 `Custom` 且填了 `debuggerCustomPath` 时完全接管，不下载也不回落；否则用下载的官方包。`Nature` 选项已废弃，等价于 `Default`。
 - **设备规格不枚举**：首行只要匹配 `coloX-<字母数字>` 或 `X-<宽>x<高>` 就交给模拟器判断。不要重新引入 `(4|16|32)` 白名单，官方会加新规格。
 - **调试适配器是内联的**：`src/debug/activate.ts` 注册的工厂返回 `DebugAdapterInlineImplementation`，调试会话运行在扩展进程里。`package.json` 里 `debuggers[0]` 不需要 `program` 字段。
@@ -361,9 +378,20 @@ workflow 会校验 tag 形如 `v<version>` 或 `v<version>-rc.<n>`，`<version>`
 ### 其他限制
 
 - 不要手动执行 `vsce publish`，也不要把任何令牌写进仓库或日志。
-- 版本号只支持 `主版本.次版本.修订号`。**已经发布过的版本号不能重复使用** ——
-  注意这条只对同一通道内的重复发布生效：同一个 `1.3.0` 可以先发预发布、再发正式版，
-  但不能再发第二个 `1.3.0`。
+- 版本号只支持 `主版本.次版本.修订号`。**已经发布过的版本号不能重复使用，跨通道也不行。**
+
+  vsce 的判重条件是 `v.version === manifest.version && v.targetPlatform === options.target`，
+  **不看 `preRelease`**（`@vscode/vsce/out/publish.js` 的 `versionExists`），所以：
+
+  | 已发布 | 想再发 | 结果 |
+  |---|---|---|
+  | `1.3.1` 预发布 | `1.3.1` 正式 | ❌ `already exists.` |
+  | `1.3.1` 预发布 | `1.3.1` 再发预发布 | ❌ `already exists.` |
+  | `1.3.1` 预发布 | `1.3.2` 预发布 | ✅ |
+
+  这与官方文档一致（"Versions must be different between pre-release and regular
+  releases"，并建议预发布用递增的新号）。workflow 没有 `--skip-duplicate`，
+  所以重复会直接让 job 失败。
 - 推送到 `main` 不会触发发布。
 
 ### Trusted Publishing 配置

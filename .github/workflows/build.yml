@@ -103,6 +103,17 @@ jobs:
             missing=1
           fi
 
+          # res/ 是宽前缀，所以"只该在仓库里出现"的文件必须在下面显式挡住。
+          # 模拟器图标素材只有 scripts/embed-icon.mjs 读，运行时没有读者：
+          # 一旦漏进包里，体积从 217 KB 涨到 423 KB（几乎翻倍），而白名单
+          # 放行 res/ 不会报错 —— 这条就是补这个缺口。
+          forbidden=$(echo "$listing" | grep -E '^extension/res/app-icon\.(ico|icns)$' || true)
+          if [ -n "$forbidden" ]; then
+            echo "::error title=Build-only file in vsix::These are packaging assets, not runtime files. Add them to .vscodeignore:"
+            echo "$forbidden"
+            missing=1
+          fi
+
           [ "$missing" -eq 0 ] || exit 1
           echo "Package contents are correct (allowlist)." >> "$GITHUB_STEP_SUMMARY"
 

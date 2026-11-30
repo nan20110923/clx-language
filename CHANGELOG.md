@@ -1,3 +1,13 @@
+### 1.3.2 (2026-11-30)
+
+* Fixed:
+  * **No more `Incorrect type. Expected "object"` warning on `language-configuration.json`.** VS Code 1.102 changed the *schema* for `comments.lineComment` to accept only the object form while the *runtime* still expects a string before 1.102 — and this extension supports ^1.91.0, so neither JSON spelling is safe. The comment tokens are now registered from TypeScript via `setLanguageConfiguration`, which the schema does not govern; `Ctrl+/` behaves the same on every supported version.
+  * **macOS: the simulator no longer shows up as a plain blue folder in the Dock.** The downloaded bundle was flattened, so the executable ended up in `Contents/MacOS/` instead of `coloXtool.app/Contents/MacOS/`. Without the `.app` suffix LaunchServices treats the directory as an ordinary folder and shows a folder icon. The archive now keeps the bundle intact.
+  * **Both platforms: the simulator has an icon now.** The official packages shipped without one, so macOS also showed a generic blank app icon and Windows showed the default window icon. The icons are added while packing the archive, so `coloXtool` is not recompiled and behaves exactly as before.
+  * macOS: re-signing. `Info.plist` is sealed by the code signature, so it could not simply be extended with an icon key — an unsigned modification produces a process that starts and then does nothing at all (not even a `.rom`). The archive is ad-hoc signed again after packing, which is the same kind of signature the official build carries.
+* Changed:
+  * Packing the emulator archive is now reproducible: the same input produces the same SHA-256. Previously the gzip header recorded the current time, so the hash changed on every run, and the manifest hash is what installed copies are verified against.
+
 ### 1.3.1 (2026-11-27)
 
 * Fixed:

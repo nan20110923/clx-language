@@ -51,6 +51,8 @@
 ## 相关的坑
 
 - 三个平台的二进制都只有 x86_64（macOS 在新机器上靠 Rosetta 2）。归档按 **platform** 命名，**不要**带 `process.arch`，否则 Apple Silicon 会去找不存在的 arm64 包。
-- macOS 的 `.app` 结构不能压平：可执行文件用 `@executable_path/../Frameworks` 加载 SDL2，所以清单里同时记录 `executable` 和 `libraryPath`，解压后必须是完整的 `Contents/` 布局。
+- macOS 的 `.app` 结构不能压平：可执行文件用 `@executable_path/../Frameworks` 加载 SDL2，所以清单里同时记录 `executable` 和 `libraryPath`，解压后必须是完整的 `<名字>.app/Contents/` 布局。
+  压平还有第二个更直观的后果：目录名不以 `.app` 结尾时，LaunchServices 按普通文件夹处理，**Dock 上显示一片蓝色文件夹图标**而不是应用图标。归档里必须保留 `.app` 这一层 —— 1.1.0–1.3.1 漏了这一层。
+- 两个平台的官方包都**不带图标**，打包时由 `scripts/embed-icon.mjs` 补上，不需要重新编译 coloXtool：macOS 是放 `.icns` + 写 `CFBundleIconFile` + 重签（`Info.plist` 被签名封印，不重签会得到一个能启动但什么都不做的进程），Windows 是往 exe 里写入 `RT_GROUP_ICON`（SDL2 的 `SDL_RegisterApp` 运行时用 `ExtractIconEx` 取第一个图标组）。
 - 官方 macOS 包是 **ad-hoc 签名、未公证**。通过 Node `https` 下载的文件不带 quarantine 扩展属性，可以直接运行；用户手动下载再指定路径的情形会被 Gatekeeper 拦，README 里给了 `xattr -d com.apple.quarantine` 的说明。
 - macOS 的可执行位必须保留，解压时按 tar 头里的 mode 还原，不能依赖默认 umask。

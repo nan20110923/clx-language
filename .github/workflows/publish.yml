@@ -75,6 +75,39 @@ jobs:
             fi
             echo "channel=$channel" >> "$GITHUB_OUTPUT"
             echo "Tag $tag maps to the $channel channel."
+
+            # Fail before packaging if this version number is already on the
+            # Marketplace. vsce would reject it much later with a generic
+            # "already exists."; checking here turns it into an actionable
+            # message and, more importantly, makes it obvious that the channel
+            # is irrelevant to the check — a number published as a pre-release
+            # is just as taken as one published as stable.
+            #
+            # The gallery query below is the same one vsce's publisher uses
+            # (flags=1 = IncludeVersions), which is why pre-releases show up.
+            echo "Checking whether $version is already published…"
+            marketplace="LifeSmart.$(node -p "require('./package.json').name")"
+            body=$(printf '{"filters":[{"criteria":[{"filterType":7,"value":"%s"}]}],"flags":1}' "$marketplace")
+            existing=$(curl -s -X POST \
+              'https://marketplace.visualstudio.com/_apis/public/gallery/extensionquery' \
+              -H 'Content-Type: application/json' \
+              -H 'Accept: application/json;api-version=7.2-preview.1' \
+              -d "$body" \
+              | node -e "
+                let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{
+                  try{
+                    const j=JSON.parse(s);
+                    const ext=(j.results&&j.results[0]&&j.results[0].extensions)||[];
+                    const vs=ext.flatMap(e=>e.versions||[]).map(v=>v.version);
+                    process.stdout.write([...new Set(vs)].join(' '));
+                  }catch{ process.stdout.write(''); }
+                });" || true)
+
+            if echo " $existing " | grep -q " $version "; then
+              echo "::error title=Version already published::$version is already on the Marketplace (published versions: $existing). A version number can only be published once — pre-release and stable share the same number space, so an existing pre-release blocks a stable release of the same version and vice versa. Bump package.json to a new version, commit, then tag again."
+              exit 1
+            fi
+            echo "$version is free."
           else
             echo "channel=${{ inputs.channel }}" >> "$GITHUB_OUTPUT"
           fi
@@ -133,12 +166,25 @@ jobs:
             missing=1
           fi
 
+          # res/ 是宽前缀放行的，所以"只在仓库里用"的打包素材要单独挡住。
+          # 模拟器图标（res/app-icon.ico|.icns）只有 scripts/embed-icon.mjs 读，
+          # 漏进包里会让体积从 217 KB 涨到 423 KB。
+          forbidden=$(echo "$listing" | grep -E '^extension/res/app-icon\.(ico|icns)$' || true)
+          if [ -n "$forbidden" ]; then
+            echo "::error title=Build-only file in vsix::These are packaging assets, not runtime files. Add them to .vscodeignore:"
+            echo "$forbidden"
+            missing=1
+          fi
+
           [ "$missing" -eq 0 ] || exit 1
           echo "Package contents are correct (allowlist)." >> "$GITHUB_STEP_SUMMARY"
-
-      # A pre-release and a regular release can never share a version number
-      # *within the same channel*, so the same version can appear once as
-      # pre-release and once as stable — the stable one supersedes it.
+      # A version number can be published ONLY ONCE, across both channels.
+      # vsce's duplicate check compares `version` and `targetPlatform` and
+      # ignores `preRelease`, so re-publishing an existing number fails with
+      # "already exists." even on the other channel. Half of this used to be
+      # documented the other way round here; the Marketplace API confirms the
+      # behaviour (a pre-release shows up in the same version list).
+      # Consequence: a fix after a pre-release needs a NEW version number.
       #
       # Both channels publish the vsix that the packaging step produced,
       # instead of letting vsce build its own. One build means the file on the

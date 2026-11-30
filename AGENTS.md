@@ -67,7 +67,10 @@ res/clx-lua/{en,zh}           CLX 的 Lua 方言差异（loads、printh、tostr 
 res/luals/clx.lua             LuaLS 插件：把 .clx 的非 Lua 段屏蔽成注释
 res/luals-manifest.json       LuaLS 包的清单，指向 GitHub Releases
 res/emulator-manifest.json    模拟器包清单，指向 GitHub Releases 的 asset
-scripts/pack-emulator.mjs     把模拟器目录打成 tar.gz 并生成清单条目
+res/app-icon.ico              Windows 模拟器图标，打包时注入 exe
+res/app-icon.icns             macOS 模拟器图标，打包时放进 .app
+scripts/pack-emulator.mjs     把模拟器目录打成 tar.gz 并生成清单条目（含补图标）
+scripts/embed-icon.mjs        给官方模拟器补图标：Windows 写 RT_GROUP_ICON / macOS 放 icns 并重签
 scripts/pack-luals.mjs        裁剪并打包 LuaLS，生成清单条目
 scripts/pack-common.mjs       两个打包脚本共用的 tar/sha256 逻辑
 scripts/package-release.mjs   打可发布的 vsix（按通道写 preRelease 属性）；publish/build 都调它
@@ -93,6 +96,9 @@ dist/                         esbuild 打包产物（extension.js），不入库
 - **LuaLS 的 `meta/Lua 5.4 en-us utf8/` 是运行时生成的缓存，不是发行包内容**。打包时只保留 `meta/template/`（源码模板），LuaLS 会按 `Lua.runtime.version` 自己生成标准库定义。`locale/` 必须保留，缺了启动即错。
 - **模拟器不再随包分发**：1.1.0 起模拟器按需下载到 `context.globalStorageUri`，由 `src/emulator/emulator.ts`（VS Code 适配）和 `src/emulator/emulatorBundle.ts`（纯逻辑）共同管理。清单 `res/emulator-manifest.json` 指向 GitHub Releases 的 asset。**已发布的 asset 永久不删**，否则旧版扩展在冷缓存时会失能。详见 `docs/adr/0001-emulator-bundles-outside-vsix.md`。
 - **归档源自官方发布**：模拟器二进制来自 <https://x.cololight.com/mweb/docs/examples> 的 zip，用 `scripts/pack-emulator.mjs` 重新打成 tar.gz。**不要用仓库里历史上那批 2023/2024 的 `debugger/` 二进制**：官方已不再单独发布 Nature，`coloX-32` 等规格改由同一个二进制处理，macOS 也改成了 `.app` bundle 布局，字体则编译进了可执行文件。
+- **模拟器图标是打包时补的，不重新编译 coloXtool**：官方两平台的包都没有图标，`scripts/embed-icon.mjs` 负责补（素材 `res/app-icon.ico` / `res/app-icon.icns`）。Windows 往 exe 里写 `RT_GROUP_ICON`（SDL2 2.28.3 的 `SDL_RegisterApp` 运行时用 `ExtractIconEx` 取第一个图标组，所以不用改 C 代码）；macOS 放 `.icns` + 写 `CFBundleIconFile` + **必须重签**（`Info.plist` 被签名封印，不重签的进程能启动但什么都不做）。两者改完都要重新解析验证，`injectWindowsIcon` 会断言除 `.rsrc` 外的段字节和入口点没变。**Windows 那条只能真机确认**。细节见 `docs/development.md` 的「模拟器图标」。
+- **macOS 归档必须保留 `.app` 这一层**：`--dir` 是 `.app` 的父目录。压平之后目录名不以 `.app` 结尾，LaunchServices 当普通文件夹处理，Dock 上显示**蓝色文件夹**（1.1.0–1.3.1 的实际状态）。`pack-emulator.mjs` 和 `test/emulatorIcon.test.ts` 都会拦这种布局。
+- **同名 asset 不能重新上传不同内容**：清单里的 sha256 是死的，覆盖后已安装的旧版扩展会校验失败。重新打包时新建一个 release tag 并用当天的 `--date`，旧 tag / 旧 asset 原样保留。
 - **模拟器的启动方式**：用 `child_process.spawn` 传参数数组，`coloXtool -d <目录>/ -r <文件>`，调试时加 `-x`。不要改回拼接 shell 字符串的写法：Windows 的 cmd.exe 不认单引号，路径里的引号会被当成路径的一部分。
 - **ROM 由模拟器自己生成，扩展不参与**。两个平台的包都开了 `COLOX_AUTO_GEN_ROM`，加载卡带时写 `<文件>.clx.rom`。排查"没有 `.rom`"先看日志有没有 `!!!ROM GEN`；判断某个二进制有没有开宏用**裸字符串** `strings -a x.exe | grep -cx "__vm_auto_gen_rom"`（用 `grep -c` 会因内嵌 BIOS 脚本的源码文本误得 2）。**不要加"自动生成"的设置项或命令**：这个宏是编译期决定的，扩展侧没有开关能控制它。细节见 `docs/development.md` 的「ROM 生成」。
 - **模拟器的选择**：只有两条路。设置了 `clx-language.debugger` = `Custom` 且填了 `debuggerCustomPath` 时完全接管，不下载也不回落；否则用下载的官方包。`Nature` 选项已废弃（等价于 Default）。
@@ -184,8 +190,13 @@ dist/                         esbuild 打包产物（extension.js），不入库
   - 产物必须唯一，且通道标记要和请求的通道一致。
   `build.yml` 每次 push 到非 main 分支都会跑一遍 pre-release 分支，所以这类错误在 push 时就暴露，
   而不是等打 tag。打 tag 会真的发到 Marketplace，收不回来。
-- 版本号只支持 `主版本.次版本.修订号`。同一通道内不能重复发布同一个号 ——
-  但同一个号可以先发预发布、再发正式版。
+- 版本号只支持 `主版本.次版本.修订号`。**一个版本号只能发布一次，跨通道也不行。**
+  vsce 的判重只看 `version` 和 `targetPlatform`，不看 `preRelease`
+  （`@vscode/vsce/out/publish.js` 里的 `versionExists`），所以已经发过预发布的号
+  不能再发正式版，也不能再发第二个预发布 —— 两者都会得到
+  `LifeSmart.clx-language v<x> already exists.`。官方文档同样要求
+  "Versions must be different between pre-release and regular releases"。
+  想重新发布就得换一个新号（例如 1.3.1 只发过 `rc.1`，后续修正要用 1.3.2）。
 - **publish.yml 会跑完整检查**（typecheck / lint / test / check-public --history / 包内容断言）。
   不要为了绕开某项失败而删掉这些步骤 —— 它们和 build.yml 是同一套门。
 - 只有推送 `v*` 开头的 tag 或手动触发才会发布，推送到 `main` 不会。手动触发只在应急时用：

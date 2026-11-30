@@ -21,7 +21,13 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const testDir = join(repoRoot, 'test');
 const esbuild = join(repoRoot, 'node_modules', '.bin', process.platform === 'win32' ? 'esbuild.cmd' : 'esbuild');
 
+// `.test.ts` 走 esbuild 打成 CJS；`.test.mjs` 原样交给 node --test。
+//
+// 后者是为了少数**纯 ESM 依赖**：`resedit` 没有 CJS 入口，静态 import 在 CJS
+// 产物里会失败，而它的类型声明又会把 `lib.dom` 拉进 typecheck、和 tsconfig 的
+// `WebWorker` 冲突。原生 ESM 不受这两条限制，直接跑即可。
 const suites = readdirSync(testDir).filter(f => f.endsWith('.test.ts')).sort();
+const esmSuites = readdirSync(testDir).filter(f => f.endsWith('.test.mjs')).sort();
 if (suites.length === 0) {
 	console.error('No test suites found in test/.');
 	process.exit(1);
@@ -58,6 +64,10 @@ try {
 			process.exit(1);
 		}
 		bundled.push(outfile);
+	}
+	// ESM 用例直接跑源文件，不打包。
+	for (const suite of esmSuites) {
+		bundled.push(join(testDir, suite));
 	}
 
 	const run = spawnSync(process.execPath, ['--test', ...bundled], {

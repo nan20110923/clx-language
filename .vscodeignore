@@ -15,6 +15,11 @@ test/**
 GLOSSARY.md
 .artifacts/**
 
+# 模拟器图标的源素材：只在打包模拟器归档时用（scripts/embed-icon.mjs），
+# 运行时没有任何读者。分发给用户会让插件包多出 324 KB，接近翻倍。
+res/app-icon.ico
+res/app-icon.icns
+
 # 源码由 esbuild 打包成 dist/extension.js，运行时没有读者。
 # 漏掉这些会把 .ts 源码、测试、lint 配置和一份会过期的 tsconfig.json 一起发出去。
 src/**
