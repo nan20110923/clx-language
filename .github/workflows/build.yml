@@ -41,9 +41,23 @@ jobs:
       #
       # Output goes to a subdirectory and is removed afterwards, so the stable
       # vsix built above stays the only one this run uploads as an artifact.
+      #
+      # Capture stdout the way publish.yml does. The contract is "stdout is
+      # exactly one line: the vsix path", and publish.yml depends on it
+      # (`vsix=$(node scripts/package-release.mjs …)` then `unzip "$vsix"`).
+      # A script that also prints vsce's log passes every other check here and
+      # only explodes on a tag, which publishes — this step is the only place
+      # that can catch the difference, so it has to capture, not just run.
       - name: Check the pre-release package builds correctly
         run: |
-          node scripts/package-release.mjs --channel pre-release --out .artifacts/pre-release-check
+          vsix=$(node scripts/package-release.mjs --channel pre-release --out .artifacts/pre-release-check)
+          lines=$(printf '%s' "$vsix" | wc -l | tr -d ' ')
+          if [ "$lines" -ne 0 ] || [ ! -f "$vsix" ]; then
+            echo "::error title=package-release stdout is not a single path::publish.yml consumes this with \`vsix=\$(...)\` and passes it to unzip, so anything else on stdout breaks the release. Got:"
+            printf '%s\n' "$vsix"
+            exit 1
+          fi
+          echo "package-release printed exactly one path: $vsix"
           rm -rf .artifacts/pre-release-check
 
       - name: Report what went into the package

@@ -106,8 +106,14 @@ function main() {
 	}
 
 	// 用仓库自己的 vsce，避免 npx 在离线或版本漂移时抓到别的。
+	//
+	// 输出走 stderr，**不能**用 `stdio: 'inherit'`：这个脚本唯一的用途是让调用方
+	// 拿到产物路径（workflow 里写的是 `vsix=$(node scripts/package-release.mjs …)`），
+	// 所以 stdout 必须只有那一行路径。`inherit` 会把 vsce 的 "Packaged: …"、
+	// prepublish 脚本的输出等全部塞进命令替换的结果里，`unzip` 于是得到一个多行
+	// 字符串并失败 —— 这个错误在打 tag 之前完全看不到，因为 build.yml 不调用它。
 	const vsce = path.join(REPO_ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'vsce.cmd' : 'vsce');
-	execFileSync(vsce, vsceArgs, { cwd: REPO_ROOT, stdio: 'inherit' });
+	execFileSync(vsce, vsceArgs, { cwd: REPO_ROOT, stdio: ['ignore', process.stderr, process.stderr] });
 
 	const built = vsixFiles(outDir);
 	if (built.length !== 1) {
