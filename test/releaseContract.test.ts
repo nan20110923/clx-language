@@ -153,37 +153,60 @@ test('CHANGELOG 顶部的版本号和 package.json 一致', () => {
 });
 
 // ---------------------------------------------------------------------------
-// 图标资产：仓库里那份必须就是归档里那份
+// 图标素材：自身结构自洽
 // ---------------------------------------------------------------------------
 
 /**
- * 这条来自一次真实的工作区漂移：`res/app-icon.*` 被重新生成过（多出一个
- * 1024px 槽位，icns 从 362 KB 涨到 775 KB），但**没有经过任何检查**，
- * 而此前发布的模拟器归档用的是旧的那份。仓库里的"源素材"和线上产物
- * 于是对不上，谁也不知道下次打包会打出什么。
+ * 只断言素材**内部**成立，不断言它和某个已发布归档一致。
  *
- * 断言内容哈希与归档一致，而不是断言尺寸 —— 尺寸可以因为压缩参数变化而
- * 变，内容才是身份。
+ * 第一版写成了"仓库里的 icns 必须与 emu-2026-11-30 归档里的那一份逐字节相同"，
+ * 那是把因果关系搞反了：正常流程正是**先改素材、下次打包才生效**，所以要求
+ * 两者随时相等会把每一次合法的图标更新都判成失败。素材与产物的对应关系在
+ * 打包那一刻才成立（`pack-emulator.mjs` 从 `res/` 读、嵌进去、算 sha），
+ * 而不是在仓库里长期成立。
+ *
+ * 这条测试守的是另一些事：素材是不是真的被读得懂、该有的尺寸在不在。
+ * 一个缺槽位的 icns（`iconutil` 会因此拒绝生成）在这里就该失败，而不是等到
+ * 打包脚本在 Windows 上跑的时候。
  */
-test('仓库里的图标素材与已发布归档里的那一份一致', () => {
-	// 归档不在仓库里（.artifacts 不入库），所以这条只能在本地有归档时生效。
-	// CI 上跳过，但本地跑 `yarn test` 时会检查。
-	const archive = path.join(repoRoot, '.artifacts', 'coloplay-darwin-2026-11-30.tar.gz');
-	if (!fs.existsSync(archive)) {
-		return;
+test('图标素材本身结构自洽', () => {
+	// ICNS: 'icns' + 大端总长度，后面是一串 <类型, 长度> 块，长度包含头部
+	const icns = fs.readFileSync(path.join(repoRoot, 'res', 'app-icon.icns'));
+	assert.equal(icns.toString('latin1', 0, 4), 'icns');
+	assert.equal(icns.readUInt32BE(4), icns.length, 'ICNS length field must cover the file');
+
+	const slots: string[] = [];
+	let offset = 8;
+	while (offset + 8 <= icns.length) {
+		const type = icns.toString('latin1', offset, offset + 4);
+		const length = icns.readUInt32BE(offset + 4);
+		assert.ok(length >= 8, `ICNS chunk ${type} has an impossible length ${length}`);
+		assert.ok(offset + length <= icns.length, `ICNS chunk ${type} runs past the file`);
+		slots.push(type);
+		offset += length;
+	}
+	assert.equal(offset, icns.length, 'ICNS chunks must tile the file exactly');
+
+	// 这些是 Dock / Finder 实际会取的尺寸。少了哪一个，某个缩放比例就会
+	// 由系统兜底放缩（模糊），而不是用我们的位图。
+	for (const required of ['ic12', 'ic07', 'ic08', 'ic09']) {
+		assert.ok(slots.includes(required), `ICNS is missing the ${required} slot (got ${slots.join(', ')})`);
 	}
 
-	const entries = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8' }).split('\n');
-	const iconEntry = entries.find(entry => entry.endsWith('Contents/Resources/AppIcon.icns'));
-	assert.ok(iconEntry, 'the archive should carry AppIcon.icns');
+	// ICO: 目录头 + 每项 16 字节，条目偏移必须在文件内
+	const ico = fs.readFileSync(path.join(repoRoot, 'res', 'app-icon.ico'));
+	assert.equal(ico.readUInt16LE(0), 0, 'ICO reserved field');
+	assert.equal(ico.readUInt16LE(2), 1, 'ICO type must be 1 (icon)');
+	const count = ico.readUInt16LE(4);
+	assert.ok(count >= 5, `expected several sizes in the ICO, got ${count}`);
 
-	const shipped = execFileSync('tar', ['-xzOf', archive, iconEntry]);
-	const source = fs.readFileSync(path.join(repoRoot, 'res', 'app-icon.icns'));
-
-	assert.ok(
-		Buffer.compare(shipped, source) === 0,
-		`res/app-icon.icns differs from the copy inside ${path.basename(archive)}. ` +
-			'If the icon was intentionally regenerated, repack the emulator archive and ' +
-			'update the manifest before publishing.'
-	);
+	for (let i = 0; i < count; i++) {
+		const base = 6 + i * 16;
+		const size = ico.readUInt32LE(base + 8);
+		const dataOffset = ico.readUInt32LE(base + 12);
+		assert.ok(
+			dataOffset + size <= ico.length,
+			`ICO entry ${i} points outside the file (offset ${dataOffset}, size ${size})`
+		);
+	}
 });
