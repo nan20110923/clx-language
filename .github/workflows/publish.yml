@@ -122,13 +122,17 @@ jobs:
       - run: yarn check-public --history
 
       # Build the vsix once, here, so the file that gets checked is the file
-      # that gets published and attached to the Release.
+      # that gets published and attached to the Release. The packaging rules
+      # (mkdir, `--pre-release` at package time, exactly one vsix, the
+      # pre-release property matches the channel) live in
+      # scripts/package-release.mjs: the same command runs locally, so a mistake
+      # shows up on push instead of on a tag — and a tag publishes to the
+      # Marketplace, which cannot be undone.
       #
-      # The packaging rules (mkdir, `--pre-release` at package time, exactly one
-      # vsix, the pre-release property matches the channel) live in
-      # scripts/package-release.mjs rather than in this file: the same command
-      # runs locally, so a mistake shows up on push instead of on a tag — and a
-      # tag publishes to the Marketplace, which cannot be undone.
+      # The content assertions live in scripts/check-vsix-contents.mjs, shared
+      # with build.yml. They used to be copy-pasted into both workflows and had
+      # already drifted; a copy is only as good as the last person who
+      # remembered to edit the second one.
       - name: Check what the package will contain
         id: package
         env:
@@ -137,47 +141,8 @@ jobs:
           vsix=$(node scripts/package-release.mjs --channel "$CHANNEL")
           echo "path=$vsix" >> "$GITHUB_OUTPUT"
           echo "name=$(basename "$vsix")" >> "$GITHUB_OUTPUT"
-          listing=$(unzip -l "$vsix" | awk '{print $4}' | grep -v '^$')
+          node scripts/check-vsix-contents.mjs "$vsix" | tee -a "$GITHUB_STEP_SUMMARY"
 
-          missing=0
-          for required in \
-            extension/dist/extension.js \
-            extension/res/emulator-manifest.json \
-            extension/res/luals-manifest.json \
-            extension/res/luals/clx.lua \
-            extension/res/clx-std/en/graphics.lua \
-            extension/res/clx-std/zh/graphics.lua \
-            extension/res/clx-lua/en/globals.lua \
-            extension/readme.md \
-            extension/syntaxes/.tmLanguage.json
-          do
-            if ! echo "$listing" | grep -qxF "$required"; then
-              echo "::error title=Missing from vsix::$required is not in the package"
-              missing=1
-            fi
-          done
-
-          allowed='^extension/(dist/|res/|syntaxes/|snippets/|language-configuration\.json$|readme\.md$|readme_zh\.md$|README_zh\.md$|changelog\.md$|CHANGELOG\.md$|LICENSE\.txt$|package\.json$)'
-
-          unexpected=$(echo "$listing" | grep '^extension/' | grep -vE "$allowed" || true)
-          if [ -n "$unexpected" ]; then
-            echo "::error title=Unexpected file in vsix::Not in the allowlist. Either exclude it in .vscodeignore, or add it to the allowlist above if it is meant to ship:"
-            echo "$unexpected"
-            missing=1
-          fi
-
-          # res/ 是宽前缀放行的，所以"只在仓库里用"的打包素材要单独挡住。
-          # 模拟器图标（res/app-icon.ico|.icns）只有 scripts/embed-icon.mjs 读，
-          # 漏进包里会让体积从 217 KB 涨到 423 KB。
-          forbidden=$(echo "$listing" | grep -E '^extension/res/app-icon\.(ico|icns)$' || true)
-          if [ -n "$forbidden" ]; then
-            echo "::error title=Build-only file in vsix::These are packaging assets, not runtime files. Add them to .vscodeignore:"
-            echo "$forbidden"
-            missing=1
-          fi
-
-          [ "$missing" -eq 0 ] || exit 1
-          echo "Package contents are correct (allowlist)." >> "$GITHUB_STEP_SUMMARY"
       # A version number can be published ONLY ONCE, across both channels.
       # vsce's duplicate check compares `version` and `targetPlatform` and
       # ignores `preRelease`, so re-publishing an existing number fails with

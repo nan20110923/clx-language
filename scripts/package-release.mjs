@@ -132,6 +132,8 @@ function main() {
 		);
 	}
 
+	// 这是脚本的**输出协议**，不是日志：调用方用 `vsix=$(node …)` 取这一行，
+	// 再把它交给 unzip / vsce。脚本里其余人看的信息都走 stderr。
 	console.log(built[0]);
 }
 

@@ -57,7 +57,11 @@ try {
 				`--alias:vscode=${join(testDir, 'support', 'vscode-stub.ts')}`,
 				`--outfile=${outfile}`
 			],
-			{ cwd: repoRoot, stdio: 'inherit' }
+			// 这个脚本的 stdout 不是接口（`yarn test` 直接展示给人看），
+			// 这里显式写明三个流各自去哪，而不是用 `stdio: 'inherit'` ——
+			// 后者在 scripts/ 下被 lint 禁掉，因为它在"stdout 是 $(...) 的产物"
+			// 的脚本里是个陷阱（见 scripts/package-release.mjs 的事故）。
+			{ cwd: repoRoot, stdio: ['inherit', 'inherit', 'inherit'] }
 		);
 		if (result.status !== 0) {
 			console.error(`Failed to bundle ${suite}.`);
@@ -72,7 +76,7 @@ try {
 
 	const run = spawnSync(process.execPath, ['--test', ...bundled], {
 		cwd: repoRoot,
-		stdio: 'inherit',
+		stdio: ['inherit', 'inherit', 'inherit'],
 		// 护栏测试要检查仓库里的源文件，但测试本身跑在临时目录里，
 		// 拿不到仓库位置，所以显式传进去。
 		env: { ...process.env, CLX_REPO_ROOT: repoRoot }

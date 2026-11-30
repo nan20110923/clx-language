@@ -132,13 +132,13 @@ function main() {
 	const manifestEntry = path.join(artifactDir, `${asset}.json`);
 	fs.writeFileSync(manifestEntry, JSON.stringify(bundle, null, 2) + '\n');
 
-	console.log('');
-	console.log(`Archive:  ${destination}`);
-	console.log(`Entry:    ${manifestEntry}`);
-	console.log(`Size:     ${(bundle.size / (1024 * 1024)).toFixed(2)} MB`);
-	console.log(`SHA-256:  ${bundle.sha256}`);
-	console.log(`Files:    ${entries.filter(e => e.kind === 'file').length}`);
-	console.log(`meta kept: ${keptMetaFiles.length} files from meta/${KEPT_META}`);
+	console.error('');
+	console.error(`Archive:  ${destination}`);
+	console.error(`Entry:    ${manifestEntry}`);
+	console.error(`Size:     ${(bundle.size / (1024 * 1024)).toFixed(2)} MB`);
+	console.error(`SHA-256:  ${bundle.sha256}`);
+	console.error(`Files:    ${entries.filter(e => e.kind === 'file').length}`);
+	console.error(`meta kept: ${keptMetaFiles.length} files from meta/${KEPT_META}`);
 }
 
 main();

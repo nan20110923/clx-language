@@ -121,9 +121,12 @@ export function createArchive(sourceDir, destination, entries) {
 	const tarPath = `${destination}.tar`;
 	const gzPath = `${tarPath}.gz`;
 	try {
+		// 子进程的输出走 stderr：这个模块被 pack-*.mjs 调用，那些脚本的 stdout
+		// 可能被调用方当接口用。tar/gzip 平时不打印东西，但真出错时它们的
+		// 提示不该混进任何会被 `$(...)` 捕获的流。
 		const result = spawnSync('tar', ['-cf', tarPath, '--format=ustar', ...fileList], {
 			cwd: sourceDir,
-			stdio: 'inherit'
+			stdio: ['ignore', process.stderr, process.stderr]
 		});
 		if (result.error) {
 			throw result.error;
@@ -135,7 +138,9 @@ export function createArchive(sourceDir, destination, entries) {
 		normalizeTarHeaders(tarPath);
 
 		// -n: 不写文件名和时间戳（gzip 的 `--no-name`），只由内容决定输出。
-		const gzip = spawnSync('gzip', ['-9', '-n', '-f', tarPath], { stdio: 'inherit' });
+		const gzip = spawnSync('gzip', ['-9', '-n', '-f', tarPath], {
+			stdio: ['ignore', process.stderr, process.stderr]
+		});
 		if (gzip.error) {
 			throw gzip.error;
 		}
